@@ -10,6 +10,8 @@ from fastapi.openapi.utils import get_openapi
 
 from .api.v1.api import api_router
 from .services.voiceprint_service import voiceprint_service
+from .database.connection import db_connection
+from .utils.audio_utils import audio_processor
 from .core.config import settings
 from loguru import logger
 from .core.version import VERSION
@@ -37,13 +39,24 @@ def build_cors_config(origins, allow_credentials: bool) -> dict:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """应用生命周期：启动时预热模型（加载模型并做一次推理，消除首个请求的延迟）。
+    """应用生命周期。
+
+    启动时：清理上次运行遗留的过期临时文件；预热模型（加载并做一次推理，消除
+    首个请求的延迟）。关闭时：关闭数据库连接池（替代原 __del__ 清理）。
 
     设置环境变量 ``VOICEPRINT_SKIP_WARMUP=1`` 可跳过预热（用于测试，避免加载模型）。
     """
+    # 启动：清理残留临时文件
+    audio_processor.cleanup_stale_temp_files()
+
     if os.getenv("VOICEPRINT_SKIP_WARMUP") != "1":
         voiceprint_service.warmup()
-    yield
+
+    try:
+        yield
+    finally:
+        # 关闭：释放数据库连接池
+        db_connection.close()
 
 
 def create_app() -> FastAPI:
