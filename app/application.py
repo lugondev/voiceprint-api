@@ -1,3 +1,6 @@
+import os
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.security import HTTPBearer
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,9 +9,21 @@ from fastapi.openapi.docs import get_swagger_ui_html, get_redoc_html
 from fastapi.openapi.utils import get_openapi
 
 from .api.v1.api import api_router
+from .services.voiceprint_service import voiceprint_service
 from loguru import logger
 from .core.version import VERSION
 import time
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """应用生命周期：启动时预热模型（加载模型并做一次推理，消除首个请求的延迟）。
+
+    设置环境变量 ``VOICEPRINT_SKIP_WARMUP=1`` 可跳过预热（用于测试，避免加载模型）。
+    """
+    if os.getenv("VOICEPRINT_SKIP_WARMUP") != "1":
+        voiceprint_service.warmup()
+    yield
 
 
 def create_app() -> FastAPI:
@@ -24,6 +39,7 @@ def create_app() -> FastAPI:
         version=VERSION,
         docs_url=None,  # 禁用默认的docs路径
         redoc_url=None,  # 禁用默认的redoc路径
+        lifespan=lifespan,
     )
 
     # 添加CORS中间件
