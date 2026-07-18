@@ -12,6 +12,9 @@ from ..utils.audio_utils import audio_processor
 
 logger = get_logger(__name__)
 
+# 最小音频字节数（过小基本不可能是有效语音）
+MIN_AUDIO_BYTES = 1000
+
 
 class VoiceprintService:
     """声纹识别服务类
@@ -30,8 +33,24 @@ class VoiceprintService:
     ):
         self._pipeline = None
         self.similarity_threshold = settings.similarity_threshold
+        self.max_audio_bytes = settings.max_audio_bytes
         self._pipeline_lock = threading.Lock()  # 保护模型加载与推理
         self._pipeline_factory = pipeline_factory or self._default_pipeline_factory
+
+    def _audio_bytes_valid(self, audio_bytes: bytes) -> bool:
+        """在推理前校验音频大小与内容（时长/采样率）"""
+        if len(audio_bytes) < MIN_AUDIO_BYTES:
+            logger.warning(f"音频文件过小: {len(audio_bytes)}字节")
+            return False
+        if len(audio_bytes) > self.max_audio_bytes:
+            logger.warning(
+                f"音频文件过大: {len(audio_bytes)}字节 > 上限{self.max_audio_bytes}字节"
+            )
+            return False
+        if not audio_processor.validate_audio_file(audio_bytes):
+            logger.warning("音频内容校验未通过")
+            return False
+        return True
 
     @property
     def pipeline(self):
@@ -229,9 +248,9 @@ class VoiceprintService:
         """
         audio_path = None
         try:
-            # 简化音频验证，只做基本检查
-            if len(audio_bytes) < 1000:  # 文件太小
-                logger.warning(f"音频文件过小: {speaker_id}")
+            # 推理前校验音频（大小/时长/采样率），不合法直接拒绝
+            if not self._audio_bytes_valid(audio_bytes):
+                logger.warning(f"音频校验未通过，拒绝注册: {speaker_id}")
                 return False
 
             # 处理音频文件
@@ -276,9 +295,9 @@ class VoiceprintService:
 
         audio_path = None
         try:
-            # 简化音频验证
-            if len(audio_bytes) < 1000:
-                logger.warning("音频文件过小")
+            # 推理前校验音频（大小/时长/采样率），不合法直接拒绝
+            if not self._audio_bytes_valid(audio_bytes):
+                logger.warning("音频校验未通过，拒绝识别")
                 return "", 0.0
 
             # 处理音频文件

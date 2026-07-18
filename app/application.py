@@ -10,9 +10,29 @@ from fastapi.openapi.utils import get_openapi
 
 from .api.v1.api import api_router
 from .services.voiceprint_service import voiceprint_service
+from .core.config import settings
 from loguru import logger
 from .core.version import VERSION
 import time
+
+
+def build_cors_config(origins, allow_credentials: bool) -> dict:
+    """构建 CORS 中间件参数，并强制修正不安全组合。
+
+    根据 CORS 规范，通配来源 ``"*"`` 不能与 ``allow_credentials=True`` 同时使用
+    （浏览器会拒绝，且存在安全风险）。此处在检测到该组合时自动关闭凭证。
+    """
+    if "*" in origins and allow_credentials:
+        logger.warning(
+            "CORS 配置不安全：通配来源 '*' 与 allow_credentials=True 不兼容，已自动关闭凭证"
+        )
+        allow_credentials = False
+    return {
+        "allow_origins": origins,
+        "allow_credentials": allow_credentials,
+        "allow_methods": ["*"],
+        "allow_headers": ["*"],
+    }
 
 
 @asynccontextmanager
@@ -42,13 +62,12 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # 添加CORS中间件
+    # 添加CORS中间件（来源与凭证由配置决定，并强制修正不安全组合）
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],  # 生产环境中应该限制具体域名
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        **build_cors_config(
+            settings.cors_origins, settings.cors_allow_credentials
+        ),
     )
 
     # 注册API路由
